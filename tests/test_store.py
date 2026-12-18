@@ -75,3 +75,43 @@ def test_ruleset_version_changes_on_every_write_and_only_then():
     assert s.ruleset_version() == v0 + 2
     s.get("checkout"), s.list(), s.ruleset(), s.record_exposures([("checkout", "u", "control")])
     assert s.ruleset_version() == v0 + 2
+
+
+def test_first_exposure_wins():
+    s = Store()
+    assert s.record_exposures([("f", "u1", "control"), ("f", "u2", "treatment"), ("f", "u1", "treatment")]) == 2
+    assert s.record_exposures([("f", "u1", "treatment")]) == 0
+    assert s.exposure_counts("f") == {"control": 1, "treatment": 1}
+
+
+def test_experiment_data_has_one_value_per_exposed_unit():
+    now = [100.0]
+    s = Store(clock=lambda: now[0])
+    s.record_events([("u1", "purchase", 99.0)])                    # before exposure: not caused by the variant
+    now[0] = 200.0
+    s.record_exposures([("f", "u1", "control"), ("f", "u2", "treatment"), ("f", "u3", "treatment")])
+    now[0] = 300.0
+    s.record_events([("u1", "purchase", 5.0), ("u2", "purchase", 7.0), ("u2", "purchase", 3.0), ("u2", "signup", 1.0), ("stranger", "purchase", 50.0)])
+    data = s.experiment_data("f", "purchase")
+    assert data["control"] == [5.0] and sorted(data["treatment"]) == [0.0, 10.0]
+
+
+def test_concurrent_updates_all_apply():
+    s = Store()
+    s.create(ab_flag(overrides={}), "a")
+
+    def worker(i):
+        for j in range(20):
+            s.update("checkout", {"description": f"{i}-{j}"}, f"w{i}")
+    threads = [threading.Thread(target=worker, args=(i,)) for i in range(5)]
+    [t.start() for t in threads], [t.join() for t in threads]
+    assert s.get("checkout")["version"] == 101 and len(s.audit(limit=1000)) == 101
+
+
+def test_data_survives_reopening(tmp_path):
+    path = str(tmp_path / "flags.sqlite")
+    s = Store(path)
+    s.create(ab_flag(), "a")
+    s.record_exposures([("checkout", "u1", "control")])
+    again = Store(path)
+    assert again.get("checkout")["version"] == 1 and again.exposure_counts("checkout") == {"control": 1} and again.ruleset_version() == 1
