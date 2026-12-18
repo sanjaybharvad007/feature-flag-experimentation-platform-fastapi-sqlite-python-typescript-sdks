@@ -108,3 +108,68 @@ def create_app(store: Store = None, keys: Dict[str, str] = None) -> FastAPI:
         flag = found(key)
         response.headers["ETag"] = f'"{flag["version"]}"'
         return flag
+
+    @app.patch("/v1/flags/{key}")
+    def change_flag(key: str, changes: Dict[str, Any], response: Response, if_match: Optional[str] = Header(default=None), actor: str = Depends(need("admin"))):
+        found(key)
+        expected = None
+        if if_match is not None:
+            try:
+                expected = int(if_match.strip('"'))
+            except ValueError:
+                raise HTTPException(400, "If-Match must be a version number")
+        updated = store.update(key, changes, actor, expected)
+        response.headers["ETag"] = f'"{updated["version"]}"'
+        return updated
+
+    @app.post("/v1/flags/{key}/kill")
+    def kill(key: str, actor: str = Depends(need("admin"))):
+        found(key)
+        count("flagd_kills_total")
+        return store.update(key, {"enabled": False}, actor, action="kill")
+
+    @app.delete("/v1/flags/{key}")
+    def archive(key: str, actor: str = Depends(need("admin"))):
+        found(key)
+        return store.archive(key, actor)
+
+    @app.get("/v1/audit")
+    def audit(key: Optional[str] = None, limit: int = 100, _: str = Depends(need("reader"))):
+        return store.audit(key, min(limit, 1000))
+
+    # SDKs ----------------------------------------------------------------------------------------------
+    @app.get("/v1/sdk/ruleset")
+    def ruleset(response: Response, if_none_match: Optional[str] = Header(default=None), _: str = Depends(need("sdk"))):
+        etag = f'"{store.ruleset_version()}"'
+        if if_none_match == etag:                       # nothing changed: no body, no JSON to build
+            count("flagd_ruleset_requests_total", result="not_modified")
+            return Response(status_code=304, headers={"ETag": etag})
+        body = store.ruleset()
+        count("flagd_ruleset_requests_total", result="full")
+        response.headers["ETag"] = f'"{body["version"]}"'
+        return body
+
+    @app.post("/v1/evaluate")
+    def evaluate(body: EvaluateRequest, _: str = Depends(need("sdk"))):
+        flag = found(body.flag)
+        if flag["archived"]:
+            raise HTTPException(404, f"flag {body.flag!r} is archived")
+        result = rules.evaluate(flag["flag"], body.unit, body.context)
+        if body.log_exposure and result["in_experiment"]:
+            store.record_exposures([(body.flag, body.unit, result["variant"])])
+        count("flagd_evaluations_total", flag=body.flag, variant=result["variant"])
+        return dict(result, flag=body.flag, version=flag["version"])
+
+    @app.post("/v1/exposures")
+    def exposures(rows: List[Exposure], _: str = Depends(need("sdk"))):
+        if len(rows) > 5000:
+            raise HTTPException(413, "at most 5000 exposures per request")
+        return {"received": len(rows), "new": store.record_exposures([(r.flag, r.unit, r.variant) for r in rows])}
+
+    @app.post("/v1/events")
+    def events(rows: List[Event], _: str = Depends(need("sdk"))):
+        if len(rows) > 5000:
+            raise HTTPException(413, "at most 5000 events per request")
+        return {"received": store.record_events([(r.unit, r.metric, r.value) for r in rows])}
+
+    # analysis ------------------------------------------------------------------------------------------
