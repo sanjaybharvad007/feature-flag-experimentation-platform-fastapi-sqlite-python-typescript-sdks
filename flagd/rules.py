@@ -85,3 +85,28 @@ def pick_variant(flag: dict, unit: str) -> str:
         if point < cumulative * BUCKETS:
             return v["name"]
     return flag["variants"][-1]["name"]
+
+
+def in_rollout(flag: dict, unit: str, percent: float) -> bool:
+    # floor(x + 0.5), not round(): Python rounds halves to even and JavaScript rounds them up
+    return bucket(flag["salt"] + ":rollout", unit) < int(percent * 100 + 0.5)
+
+
+def evaluate(flag: dict, unit: str, context: dict = None) -> dict:
+    """{"variant": ..., "reason": ..., "in_experiment": bool}. in_experiment is true only when the variant
+    came from a random split, which is when an exposure should be logged for analysis."""
+    context = context or {}
+    off = {"variant": flag["off_variant"], "in_experiment": False}
+    if not flag["enabled"]:
+        return dict(off, reason="disabled")
+    override = flag.get("overrides", {}).get(unit)
+    if override is not None:
+        return {"variant": override, "reason": "override", "in_experiment": False}
+    for i, rule in enumerate(flag.get("rules", [])):
+        if all(condition_holds(c, context) for c in rule["conditions"]):
+            if in_rollout(flag, unit, rule["rollout"]):
+                return {"variant": pick_variant(flag, unit), "reason": f"rule:{i}", "in_experiment": True}
+            return dict(off, reason=f"rule:{i}:not_in_rollout")
+    if in_rollout(flag, unit, flag.get("default_rollout", 0)):
+        return {"variant": pick_variant(flag, unit), "reason": "default", "in_experiment": True}
+    return dict(off, reason="default:not_in_rollout")
