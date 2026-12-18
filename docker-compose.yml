@@ -1,0 +1,12 @@
+# NOT RUN in the environment this project was developed in (no Docker daemon there).
+# Set real keys before using this anywhere but a laptop:  FLAGD_KEYS="<secret>=admin,<secret>=reader,<secret>=sdk"
+services:
+  flagd:
+    build: .
+    environment:
+      FLAGD_KEYS: ${FLAGD_KEYS:-admin-key=admin,reader-key=reader,sdk-key=sdk}
+    volumes: [flag-data:/data]
+    ports: ["8000:8000"]
+
+volumes:
+  flag-data:
