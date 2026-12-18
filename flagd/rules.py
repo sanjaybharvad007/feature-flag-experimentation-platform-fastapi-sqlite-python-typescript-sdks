@@ -110,3 +110,62 @@ def evaluate(flag: dict, unit: str, context: dict = None) -> dict:
     if in_rollout(flag, unit, flag.get("default_rollout", 0)):
         return {"variant": pick_variant(flag, unit), "reason": "default", "in_experiment": True}
     return dict(off, reason="default:not_in_rollout")
+
+
+def validate(flag: dict) -> dict:
+    """Check a flag definition and fill defaults. Raises FlagError with a message a person can act on."""
+    if not isinstance(flag, dict):
+        raise FlagError("a flag is a JSON object")
+    key = flag.get("key")
+    if not isinstance(key, str) or not key or len(key) > 64 or not all(ch.isalnum() or ch in "-_." for ch in key):
+        raise FlagError("key: 1 to 64 letters, digits, '-', '_' or '.'")
+    variants = flag.get("variants")
+    if not isinstance(variants, list) or len(variants) < 1:
+        raise FlagError("variants: at least one")
+    names = []
+    for v in variants:
+        if not isinstance(v, dict) or not isinstance(v.get("name"), str) or not v["name"]:
+            raise FlagError("each variant needs a name")
+        w = v.get("weight")
+        if not isinstance(w, int) or isinstance(w, bool) or w < 0 or w > 1_000_000:
+            raise FlagError(f"variant {v['name']!r}: weight must be a whole number from 0 to 1,000,000")
+        names.append(v["name"])
+    if len(set(names)) != len(names):
+        raise FlagError("variant names must be different")
+    if sum(v["weight"] for v in variants) <= 0:
+        raise FlagError("variant weights must not all be zero")
+    out = {"key": key, "enabled": bool(flag.get("enabled", False)), "salt": flag.get("salt") or key, "description": str(flag.get("description", ""))[:500],
+           "variants": [{"name": v["name"], "weight": v["weight"]} for v in variants], "off_variant": flag.get("off_variant", names[0]),
+           "overrides": dict(flag.get("overrides") or {}), "rules": [], "default_rollout": flag.get("default_rollout", 0)}
+    if not isinstance(out["salt"], str) or len(out["salt"]) > 128:
+        raise FlagError("salt: a string of at most 128 characters")
+    if out["off_variant"] not in names:
+        raise FlagError(f"off_variant {out['off_variant']!r} is not one of the variants")
+    for unit, name in out["overrides"].items():
+        if name not in names:
+            raise FlagError(f"override for {unit!r}: {name!r} is not one of the variants")
+
+    def percent(value, where):
+        if _number(value) is None or not 0 <= value <= 100:
+            raise FlagError(f"{where}: rollout must be a number from 0 to 100")
+        return value
+
+    out["default_rollout"] = percent(out["default_rollout"], "default_rollout")
+    for i, rule in enumerate(flag.get("rules") or []):
+        if not isinstance(rule, dict) or not isinstance(rule.get("conditions"), list) or not rule["conditions"]:
+            raise FlagError(f"rule {i}: needs at least one condition")
+        conditions = []
+        for c in rule["conditions"]:
+            if not isinstance(c, dict) or not isinstance(c.get("attribute"), str) or not c["attribute"]:
+                raise FlagError(f"rule {i}: each condition needs an attribute")
+            if c.get("op") not in OPERATORS:
+                raise FlagError(f"rule {i}: unknown operator {c.get('op')!r}; use one of {', '.join(OPERATORS)}")
+            if c["op"] in ("in", "not_in") and not isinstance(c.get("value"), list):
+                raise FlagError(f"rule {i}: {c['op']} needs a list")
+            if c["op"] in ("gt", "gte", "lt", "lte") and _number(c.get("value")) is None:
+                raise FlagError(f"rule {i}: {c['op']} needs a number")
+            if c["op"] in ("contains", "starts_with") and not isinstance(c.get("value"), str):
+                raise FlagError(f"rule {i}: {c['op']} needs a string")
+            conditions.append({"attribute": c["attribute"], "op": c["op"], "value": c.get("value")})
+        out["rules"].append({"conditions": conditions, "rollout": percent(rule.get("rollout", 100), f"rule {i}")})
+    return out
