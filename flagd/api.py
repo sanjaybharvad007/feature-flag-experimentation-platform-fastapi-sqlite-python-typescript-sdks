@@ -173,3 +173,56 @@ def create_app(store: Store = None, keys: Dict[str, str] = None) -> FastAPI:
         return {"received": store.record_events([(r.unit, r.metric, r.value) for r in rows])}
 
     # analysis ------------------------------------------------------------------------------------------
+    @app.get("/v1/experiments/sample-size")
+    def sample_size(base_rate: float, relative_lift: float, alpha: float = 0.05, power: float = 0.8, _: str = Depends(need("reader"))):
+        try:
+            return {"per_variant": stats.sample_size(base_rate, relative_lift, alpha, power)}
+        except ValueError as exc:
+            raise HTTPException(422, str(exc))
+
+    @app.get("/v1/experiments/{key}/results")
+    def results(key: str, metric: str, control: Optional[str] = None, binary: bool = True, _: str = Depends(need("reader"))):
+        flag = found(key)["flag"]
+        control = control or flag["off_variant"]
+        if control not in [v["name"] for v in flag["variants"]]:
+            raise HTTPException(422, f"{control!r} is not a variant of {key!r}")
+        weights = {v["name"]: v["weight"] for v in flag["variants"]}
+        return dict(stats.analyse(store.experiment_data(key, metric), weights, control, binary), flag=key, metric=metric, binary=binary)
+
+    # operations ----------------------------------------------------------------------------------------
+    @app.get("/health")
+    def health():
+        return {"status": "ok", "version": __version__, "ruleset_version": store.ruleset_version()}
+
+    @app.get("/metrics", response_class=PlainTextResponse)
+    def metrics():
+        lines = []
+        with lock:
+            for name in sorted({n for n, _ in counters}):
+                lines.append(f"# TYPE {name} counter")
+                for (n, labels), value in sorted(counters.items()):
+                    if n == name:
+                        tag = "{" + ",".join(f'{k}="{v}"' for k, v in labels) + "}" if labels else ""
+                        lines.append(f"{name}{tag} {value}")
+        lines += ["# TYPE flagd_ruleset_version gauge", f"flagd_ruleset_version {store.ruleset_version()}"]
+        return "\n".join(lines) + "\n"
+
+    @app.get("/dashboard", response_class=HTMLResponse)
+    def dashboard():
+        return DASHBOARD.read_text()
+
+    return app
+
+
+def app_from_env() -> FastAPI:
+    """For `uvicorn flagd.api:app_from_env --factory`.
+
+    FLAGD_DB    SQLite file (default: in memory)
+    FLAGD_KEYS  comma-separated key=role pairs, e.g. "s3cret=admin,abc=sdk" (default: the local development keys)
+    """
+    import os
+    pairs = [p.split("=", 1) for p in os.environ.get("FLAGD_KEYS", "").split(",") if "=" in p]
+    for _, role in pairs:
+        if role not in ROLES:
+            raise ValueError(f"unknown role {role!r} in FLAGD_KEYS")
+    return create_app(Store(os.environ.get("FLAGD_DB", ":memory:")), dict(pairs) if pairs else None)
