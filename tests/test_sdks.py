@@ -65,3 +65,36 @@ def test_sdk_survives_an_outage_and_delivers_afterwards(live):
     assert sdk.flush() is True
     assert sum(live.store.exposure_counts("checkout").values()) == 50 and live.store.experiment_data("checkout", "purchase")
     sdk.close()
+
+
+def test_a_client_that_never_reached_the_service_serves_defaults():
+    sdk = Client("http://127.0.0.1:9", "sdk-key", timeout=0.3)
+    assert sdk.refresh() is False and sdk.variant("checkout", "u1", default="control") == "control" and sdk.evaluate("checkout", "u1") is None
+
+
+def test_full_experiment_through_the_python_sdk(live):
+    import random
+    admin(live).post("/v1/flags", json=ab_flag())
+    sdk = Client(live.url, "sdk-key", flush_at=1000)
+    sdk.refresh()
+    rng = random.Random(0)
+    for i in range(6000):
+        variant = sdk.variant("checkout", f"user-{i}")
+        sdk.variant("checkout", f"user-{i}")                               # asking twice must not double-count
+        if rng.random() < (0.10 if variant == "control" else 0.14):
+            sdk.track(f"user-{i}", "purchase", 25.0)
+    sdk.close()
+    r = httpx.get(live.url + "/v1/experiments/checkout/results?metric=purchase", headers=READER).json()
+    assert sum(r["units"].values()) == 6000 and not r["srm"]["mismatch"]
+    cmp = r["comparisons"]["treatment"]
+    assert cmp["significant"] and cmp["ci_low"] < 0.04 < cmp["ci_high"] and 0.08 < cmp["rate_a"] < 0.12
+
+
+def run_node(node, *args, **kwargs):
+    return subprocess.run([node, *args], cwd=TS, capture_output=True, text=True, timeout=120, **kwargs)
+
+
+def test_typescript_unit_tests_pass(node):
+    out = run_node(node, "--test", "test/hash.test.ts", "test/rules.test.ts", "test/client.test.ts")
+    assert out.returncode == 0, out.stdout[-2000:]
+    assert "# fail 0" in out.stdout and "# pass 14" in out.stdout
