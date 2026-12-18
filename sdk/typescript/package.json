@@ -1,0 +1,16 @@
+{
+  "name": "flagd-sdk",
+  "version": "1.0.0",
+  "description": "TypeScript SDK for the flag service: local evaluation that agrees bit for bit with the Python SDK",
+  "type": "module",
+  "exports": "./src/index.ts",
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "test": "node --test test/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "typescript": ">=5.7"
+  },
+  "license": "MIT"
+}
