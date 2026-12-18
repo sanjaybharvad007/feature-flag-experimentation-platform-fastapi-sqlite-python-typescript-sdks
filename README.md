@@ -374,3 +374,80 @@ The estimate is high, as single experiments often are; the interval contains the
 * Bucketing quality was measured on sequential ids with one prefix and 200 flag names. Other id shapes
   were only covered by the smaller unit tests.
 * Timings come from a two-core machine with client and server sharing it.
+
+## What was not run
+
+There was no Docker daemon, no GitHub and no browser in the environment where this was built. These were
+written carefully but never executed:
+
+* `Dockerfile`, `docker-compose.yml`
+* `.github/workflows/ci.yml`
+* The dashboard in a browser. A test checks that the page is served and its script was syntax-checked with
+  Node; clicking its buttons was not tested.
+* `npm install` inside `sdk/typescript`. The type check was run with a TypeScript compiler (7.0) installed
+  elsewhere on the machine; the tests need no packages at all.
+
+Everything else was run, including both SDKs against the live service.
+
+## Reproducing
+
+```bash
+python experiments/run_all.py     # about 6 minutes on two cores, most of it the bucketing experiment
+python scripts/report.py          # figures and results/summary.md
+```
+
+Single experiments: `python experiments/run_all.py cross_language|statistics|performance|experiment|bucketing`.
+The statistics and bucketing results are deterministic; timings depend on the machine.
+
+## Repository layout
+
+```
+flagd/
+  hashing.py       FNV-1a + finaliser, buckets
+  rules.py         validation and evaluation of a flag
+  store.py         SQLite: versioned flags, audit log, exposures, events
+  stats.py         z-test, Welch, sample ratio mismatch, sample size (standard library only)
+  api.py           the FastAPI service
+  client.py        the Python SDK
+  vectors.py       random flags and contexts with expected results, for cross-language tests
+  dashboard/       flags, results and audit log in one page
+sdk/typescript/
+  src/hash.ts      the same hash
+  src/rules.ts     the same rules
+  src/client.ts    the TypeScript SDK
+  test/            unit tests, shared vectors, cross-check and live end-to-end scripts
+experiments/run_all.py   every number in this README
+scripts/report.py        figures and summary table
+examples/quickstart.py   a flag, a rollout, an experiment, a kill switch
+tests/                   145 Python tests
+docs/                    design notes, API reference, experiment guide
+results/                 JSON results, figures, summary
+```
+
+## Testing
+
+`python -m pytest -q` runs 145 tests in about 9 seconds; `node --test test/*.test.ts` runs 14 more.
+
+| File | What it covers |
+|---|---|
+| `tests/test_hashing.py` | published FNV-1a values, uniformity on sequential ids, independence of salts, avalanche of the finaliser, UTF-8 |
+| `tests/test_rules.py` | validation messages, evaluation order, all eleven operators with type edge cases, rollout shares, weights, monotonic rollout (Hypothesis), independence over 30 flags |
+| `tests/test_stats.py` | every function against SciPy; false positive rate, coverage and power by simulation |
+| `tests/test_store.py` | versions, optimistic locking, audit log, atomic failure, first exposure wins, events before exposure excluded, five concurrent writers |
+| `tests/test_api.py` | every endpoint, the role matrix (11 endpoints x 3 roles), If-Match, ETag and 304, kill switch, results, sample ratio mismatch |
+| `tests/test_sdks.py` | Python SDK against the live service (polling, kill switch, outage and recovery, a full experiment); TypeScript unit tests; 20,000 fresh random cases Python against TypeScript; TypeScript client against the live Python service |
+| `sdk/typescript/test/*.test.ts` | hash vectors, 1,000 shared cases, prototype-pollution names, monotonic rollout, client caching, outage and retry |
+
+## References
+
+* R. Kohavi, D. Tang, Y. Xu, *Trustworthy Online Controlled Experiments*, Cambridge University Press 2020.
+  Sample ratio mismatch, peeking, and most of the pitfalls listed under limitations.
+* D. Tang et al., "Overlapping Experiment Infrastructure: More, Better, Faster Experimentation", KDD 2010.
+  Independent bucketing of concurrent experiments by salting the hash.
+* R. Johari et al., "Peeking at A/B Tests: Why it matters, and what to do about it", KDD 2017.
+* A. Fabijan et al., "Diagnosing Sample Ratio Mismatch in Online Controlled Experiments", KDD 2019.
+* A. Appleby, MurmurHash3 (the finaliser `fmix32`); G. Fowler, L. C. Noll, K.-P. Vo, the FNV hash.
+
+## License
+
+MIT
