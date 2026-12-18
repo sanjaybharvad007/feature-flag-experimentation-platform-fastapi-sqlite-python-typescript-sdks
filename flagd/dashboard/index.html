@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Flags and experiments</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --ink:#191919; --muted:#666; --line:#e6e6e6; --blue:#257de0; --orange:#f47230; --green:#00b894; }
+  body { font:14px/1.45 system-ui,sans-serif; color:var(--ink); margin:0; background:#fafafa; }
+  header { padding:16px 24px; background:#fff; border-bottom:1px solid var(--line); display:flex; gap:16px; align-items:baseline; flex-wrap:wrap; }
+  h1 { font-size:18px; margin:0; } main { padding:24px; display:grid; gap:16px; }
+  section { background:#fff; border:1px solid var(--line); border-radius:8px; padding:16px; }
+  h2 { font-size:13px; margin:0 0 12px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; }
+  table { border-collapse:collapse; width:100%; } td,th { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); font-size:13px; vertical-align:top; }
+  .pill { padding:1px 8px; border-radius:10px; font-size:12px; color:#fff; } .on { background:var(--green); } .off { background:#9a9a9a; } .bad { background:var(--orange); }
+  input, button { font:inherit; padding:4px 8px; border:1px solid var(--line); border-radius:4px; background:#fff; } button { cursor:pointer; }
+  #error { color:var(--orange); } .muted { color:var(--muted); } code { background:#f3f3f3; padding:0 4px; border-radius:3px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Flags and experiments</h1>
+  <label>API key <input id="key" value="admin-key"></label>
+  <label>Metric <input id="metric" value="purchase"></label>
+  <button id="reload">Reload</button>
+  <span id="error"></span>
+</header>
+<main>
+  <section><h2>Flags</h2><table><thead><tr><th>Flag</th><th>State</th><th>Variants</th><th>Rollout</th><th>Version</th><th></th></tr></thead><tbody id="flags"></tbody></table></section>
+  <section><h2>Experiment results <span class="muted" id="which"></span></h2><div id="results" class="muted">Choose a flag.</div></section>
+  <section><h2>Recent changes</h2><table><thead><tr><th>When</th><th>Who</th><th>Action</th><th>Flag</th><th>Version</th></tr></thead><tbody id="audit"></tbody></table></section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const api = async (path, options = {}) => {
+  const response = await fetch(path, { ...options, headers: { "x-api-key": $("key").value, ...(options.headers || {}) } });
+  if (!response.ok) throw new Error(response.status + " " + (await response.text()).slice(0, 200));
+  return response.json();
+};
+const pct = v => (100 * v).toFixed(2) + "%";
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+async function load() {
+  try {
+    const [flags, audit] = await Promise.all([api("/v1/flags"), api("/v1/audit?limit=15")]);
+    $("error").textContent = "";
+    $("flags").innerHTML = flags.map(({ flag, version }) => `<tr>
+      <td><code>${esc(flag.key)}</code><div class="muted">${esc(flag.description)}</div></td>
+      <td><span class="pill ${flag.enabled ? "on" : "off"}">${flag.enabled ? "on" : "off"}</span></td>
+      <td>${flag.variants.map(v => `${esc(v.name)} ${v.weight}`).join(" · ")}</td>
+      <td>${flag.rules.map((r, i) => `rule ${i}: ${r.rollout}%`).concat(`default: ${flag.default_rollout}%`).join("<br>")}</td>
+      <td>${version}</td>
+      <td><button data-results="${esc(flag.key)}">Results</button> ${flag.enabled ? `<button data-kill="${esc(flag.key)}">Kill</button>` : ""}</td></tr>`).join("")
+      || `<tr><td colspan="6" class="muted">No flags yet.</td></tr>`;
+    $("audit").innerHTML = audit.map(a => `<tr><td>${new Date(a.at * 1000).toISOString().slice(0, 19).replace("T", " ")}</td><td>${esc(a.actor)}</td><td>${esc(a.action)}</td><td><code>${esc(a.key)}</code></td><td>${a.version}</td></tr>`).join("");
+  } catch (e) { $("error").textContent = e.message; }
+}
+
+async function results(key) {
+  try {
+    const r = await api(`/v1/experiments/${encodeURIComponent(key)}/results?metric=${encodeURIComponent($("metric").value)}`);
+    $("which").textContent = `${key} · ${r.metric} · control: ${r.control}`;
+    const rows = Object.entries(r.units).map(([name, n]) => {
+      const c = r.comparisons[name];
+      return `<tr><td>${esc(name)}</td><td>${n.toLocaleString("en-US")}</td><td>${r.means[name] === null ? "–" : r.means[name].toFixed(4)}</td>` +
+        (c ? `<td>${c.relative_lift === null ? "–" : pct(c.relative_lift)}</td><td>${c.ci_low.toFixed(4)} to ${c.ci_high.toFixed(4)}</td><td>${c.p_value.toFixed(4)}</td><td><span class="pill ${c.significant ? "on" : "off"}">${c.significant ? "significant" : "not significant"}</span></td>`
+           : `<td colspan="4" class="muted">${name === r.control ? "control" : "not enough data"}</td>`) + "</tr>";
+    }).join("");
+    const srm = r.srm.mismatch ? `<p><span class="pill bad">sample ratio mismatch</span> p = ${r.srm.p_value.toExponential(2)}. Assignment or logging is broken; do not trust the comparison below.</p>` : "";
+    $("results").innerHTML = srm + (rows ? `<table><thead><tr><th>Variant</th><th>Units</th><th>Mean</th><th>Lift</th><th>95% interval of the difference</th><th>p</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : "No exposures recorded for this flag.");
+  } catch (e) { $("error").textContent = e.message; }
+}
+
+document.addEventListener("click", async event => {
+  const t = event.target;
+  if (t.dataset && t.dataset.results) results(t.dataset.results);
+  if (t.dataset && t.dataset.kill) { try { await api(`/v1/flags/${encodeURIComponent(t.dataset.kill)}/kill`, { method: "POST" }); load(); } catch (e) { $("error").textContent = e.message; } }
+});
+$("reload").addEventListener("click", load);
+load();
+</script>
+</body>
+</html>
