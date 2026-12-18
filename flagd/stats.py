@@ -28,3 +28,64 @@ def normal_ppf(p: float) -> float:
         x = (((((a[0] * r + a[1]) * r + a[2]) * r + a[3]) * r + a[4]) * r + a[5]) * q / (((((b[0] * r + b[1]) * r + b[2]) * r + b[3]) * r + b[4]) * r + 1)
     e = normal_cdf(x) - p
     return x - e * math.sqrt(2 * math.pi) * math.exp(x * x / 2)
+
+
+def chi2_sf(x: float, k: int) -> float:
+    """Upper tail of the chi-square distribution with k degrees of freedom (regularised incomplete gamma)."""
+    if x <= 0:
+        return 1.0
+    a, x = k / 2, x / 2
+    if x < a + 1:                                   # series for the lower tail
+        term = total = 1 / a
+        n = a
+        for _ in range(1000):
+            n += 1
+            term *= x / n
+            total += term
+            if abs(term) < abs(total) * 1e-15:
+                break
+        return max(0.0, 1 - total * math.exp(-x + a * math.log(x) - math.lgamma(a)))
+    tiny = 1e-300                                   # continued fraction for the upper tail (Lentz)
+    b = x + 1 - a
+    c, d = 1 / tiny, 1 / b
+    h = d
+    for i in range(1, 1000):
+        an = -i * (i - a)
+        b += 2
+        d = an * d + b
+        d = tiny if abs(d) < tiny else d
+        c = b + an / c
+        c = tiny if abs(c) < tiny else c
+        d = 1 / d
+        delta = d * c
+        h *= delta
+        if abs(delta - 1) < 1e-15:
+            break
+    return math.exp(-x + a * math.log(x) - math.lgamma(a)) * h
+
+
+def two_proportions(conversions_a: int, n_a: int, conversions_b: int, n_b: int, alpha: float = 0.05) -> dict:
+    """B against A for a yes/no metric: pooled z-test for the p-value, unpooled interval for the difference."""
+    pa, pb = conversions_a / n_a, conversions_b / n_b
+    pooled = (conversions_a + conversions_b) / (n_a + n_b)
+    se0 = math.sqrt(pooled * (1 - pooled) * (1 / n_a + 1 / n_b))
+    z = (pb - pa) / se0 if se0 > 0 else 0.0
+    se = math.sqrt(pa * (1 - pa) / n_a + pb * (1 - pb) / n_b)
+    half = normal_ppf(1 - alpha / 2) * se
+    return {"rate_a": pa, "rate_b": pb, "difference": pb - pa, "ci_low": pb - pa - half, "ci_high": pb - pa + half,
+            "relative_lift": (pb - pa) / pa if pa > 0 else None, "z": z, "p_value": 2 * (1 - normal_cdf(abs(z))), "significant": 2 * (1 - normal_cdf(abs(z))) < alpha}
+
+
+def welch(values_a, values_b, alpha: float = 0.05) -> dict:
+    """B against A for a numeric metric (revenue per user): Welch's unequal-variance test with a normal
+    reference distribution, which is accurate at the sample sizes experiments have (thousands per arm)."""
+    na, nb = len(values_a), len(values_b)
+    ma, mb = sum(values_a) / na, sum(values_b) / nb
+    va = sum((x - ma) ** 2 for x in values_a) / (na - 1)
+    vb = sum((x - mb) ** 2 for x in values_b) / (nb - 1)
+    se = math.sqrt(va / na + vb / nb)
+    z = (mb - ma) / se if se > 0 else 0.0
+    half = normal_ppf(1 - alpha / 2) * se
+    p = 2 * (1 - normal_cdf(abs(z)))
+    return {"mean_a": ma, "mean_b": mb, "difference": mb - ma, "ci_low": mb - ma - half, "ci_high": mb - ma + half,
+            "relative_lift": (mb - ma) / ma if ma != 0 else None, "z": z, "p_value": p, "significant": p < alpha}
