@@ -1,0 +1,10 @@
+[project]
+name = "flagd"
+version = "1.0.0"
+description = "Feature flags and experiments: rules engine, FastAPI service, Python and TypeScript SDKs that agree bit for bit, experiment statistics"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = ["ignore::DeprecationWarning"]
