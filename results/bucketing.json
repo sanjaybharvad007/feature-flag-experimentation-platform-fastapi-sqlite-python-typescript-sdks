@@ -1,0 +1,115 @@
+{
+ "flags": 200,
+ "ids_per_flag": 100000,
+ "functions": {
+  "fnv1a_only": {
+   "rollout_share": {
+    "sd": 0.8686255042690527,
+    "max_abs": 2.2135943621178558,
+    "share_beyond_3": 0.0
+   },
+   "split_inside_rollout": {
+    "sd": 1.4959926239508254,
+    "max_abs": 5.3178732759494,
+    "share_beyond_3": 0.045
+   },
+   "worst_flag": {
+    "name": "cart-5",
+    "z": 5.3178732759494,
+    "treatment_share": 0.5265787370103917
+   },
+   "seconds": 62.17082442299943
+  },
+  "fnv1a_fmix (used)": {
+   "rollout_share": {
+    "sd": 1.057576252832653,
+    "max_abs": 3.278227841041207,
+    "share_beyond_3": 0.005
+   },
+   "split_inside_rollout": {
+    "sd": 0.9808817000450863,
+    "max_abs": 4.346230592403885,
+    "share_beyond_3": 0.005
+   },
+   "worst_flag": {
+    "name": "checkout",
+    "z": -4.346230592403885,
+    "treatment_share": 0.47843639228042534
+   },
+   "seconds": 74.81273431499994
+  },
+  "murmur3_32": {
+   "rollout_share": {
+    "sd": 1.085348227528842,
+    "max_abs": 3.8685196709393095,
+    "share_beyond_3": 0.01
+   },
+   "split_inside_rollout": {
+    "sd": 0.9833274176993189,
+    "max_abs": 3.424695829016647,
+    "share_beyond_3": 0.005
+   },
+   "worst_flag": {
+    "name": "cart-9",
+    "z": -3.424695829016647,
+    "treatment_share": 0.4829030006978367
+   },
+   "seconds": 117.97761853700013
+  },
+  "sha256_first_4_bytes": {
+   "rollout_share": {
+    "sd": 0.9384890323753865,
+    "max_abs": 2.4771175004652357,
+    "share_beyond_3": 0.0
+   },
+   "split_inside_rollout": {
+    "sd": 0.9763681758209903,
+    "max_abs": 2.568748643451517,
+    "share_beyond_3": 0.0
+   },
+   "worst_flag": {
+    "name": "pricing-10",
+    "z": -2.568748643451517,
+    "treatment_share": 0.48711236407571484
+   },
+   "seconds": 18.86420271299994
+  }
+ },
+ "rollout_accuracy": [
+  {
+   "asked_percent": 0.1,
+   "achieved_percent": 0.09733333333333333,
+   "units_removed_when_raised": 0
+  },
+  {
+   "asked_percent": 1,
+   "achieved_percent": 1.0156666666666667,
+   "units_removed_when_raised": 0
+  },
+  {
+   "asked_percent": 5,
+   "achieved_percent": 5.043666666666667,
+   "units_removed_when_raised": 0
+  },
+  {
+   "asked_percent": 10,
+   "achieved_percent": 10.072666666666667,
+   "units_removed_when_raised": 0
+  },
+  {
+   "asked_percent": 25,
+   "achieved_percent": 25.058333333333334,
+   "units_removed_when_raised": 0
+  },
+  {
+   "asked_percent": 50,
+   "achieved_percent": 50.12,
+   "units_removed_when_raised": 0
+  },
+  {
+   "asked_percent": 100,
+   "achieved_percent": 100.0,
+   "units_removed_when_raised": 0
+  }
+ ]
+}
