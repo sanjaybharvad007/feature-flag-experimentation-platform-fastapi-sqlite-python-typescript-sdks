@@ -1,0 +1,43 @@
+{
+ "planted": {
+  "control_rate": 0.1,
+  "treatment_rate": 0.12,
+  "difference": 0.02
+ },
+ "planned_per_variant": 3841,
+ "units": {
+  "control": 3820,
+  "treatment": 3862
+ },
+ "srm": {
+  "chi2": 0.22962770111950012,
+  "p_value": 0.6318000199815931,
+  "mismatch": false,
+  "expected": {
+   "control": 3841.0,
+   "treatment": 3841.0
+  }
+ },
+ "conversion": {
+  "rate_a": 0.09633507853403141,
+  "rate_b": 0.1250647332988089,
+  "difference": 0.0287296547647775,
+  "ci_low": 0.014715904214904974,
+  "ci_high": 0.042743405314650026,
+  "relative_lift": 0.298226307612636,
+  "z": 4.01142292489929,
+  "p_value": 6.035388125513741e-05,
+  "significant": true
+ },
+ "revenue_per_user": {
+  "mean_a": 2.608718361109453,
+  "mean_b": 3.982357798142874,
+  "difference": 1.3736394370334208,
+  "ci_low": 0.7798464402208762,
+  "ci_high": 1.9674324338459654,
+  "relative_lift": 0.5265572004672939,
+  "z": 4.534044420835955,
+  "p_value": 5.786485137493358e-06,
+  "significant": true
+ }
+}
