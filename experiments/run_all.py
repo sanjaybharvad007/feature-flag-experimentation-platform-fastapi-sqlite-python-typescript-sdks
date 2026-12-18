@@ -131,3 +131,51 @@ def cross_language():
                             "typescript_microseconds_per_evaluation": 1000 * got["milliseconds"] / got["evaluations"], "reasons": reasons})
         print(out["runs"][-1], flush=True)
     save("cross_language", out)
+
+
+def statistics():
+    """Do the tests keep their promises? Simulated experiments with a known truth."""
+    rng = np.random.default_rng(0)
+    out = {}
+    sims, n, base = 10_000, 5000, 0.10
+    # A/A: no real difference. A 5% test should cry wolf 5% of the time.
+    hits = sum(stats.two_proportions(int(rng.binomial(n, base)), n, int(rng.binomial(n, base)), n)["significant"] for _ in range(sims))
+    out["aa_false_positive_rate"] = {"simulations": sims, "rate": hits / sims}
+    # power: with the sample size the calculator asks for, a real 10% lift should be found 80% of the time
+    need = stats.sample_size(base, 0.10)
+    hits = sum(stats.two_proportions(int(rng.binomial(need, base)), need, int(rng.binomial(need, base * 1.1)), need)["significant"] for _ in range(sims))
+    out["power"] = {"simulations": sims, "per_variant": need, "designed": 0.8, "achieved": hits / sims}
+    # coverage of the 95% interval
+    covered = 0
+    for _ in range(sims):
+        r = stats.two_proportions(int(rng.binomial(n, base)), n, int(rng.binomial(n, 0.12)), n)
+        covered += r["ci_low"] <= 0.02 <= r["ci_high"]
+    out["interval_coverage"] = {"simulations": sims, "nominal": 0.95, "achieved": covered / sims}
+    # peeking: look after every tenth of the data and stop at the first "significant". Still an A/A test.
+    out["peeking"] = []
+    for looks in (1, 2, 5, 10, 20):
+        hits = 0
+        for _ in range(4000):
+            a, b = rng.random(n) < base, rng.random(n) < base
+            ca, cb = np.cumsum(a), np.cumsum(b)
+            for k in range(1, looks + 1):
+                m = n * k // looks
+                if stats.two_proportions(int(ca[m - 1]), m, int(cb[m - 1]), m)["significant"]:
+                    hits += 1
+                    break
+        out["peeking"].append({"looks": looks, "false_positive_rate": hits / 4000})
+        print(out["peeking"][-1], flush=True)
+    # sample ratio mismatch: how often does the check fire on a fair split, and on a slightly broken one?
+    out["srm"] = []
+    for true_share in (0.50, 0.505, 0.51, 0.52):
+        for total in (10_000, 100_000):
+            fired = 0
+            for _ in range(2000):
+                t = int(rng.binomial(total, true_share))
+                fired += stats.sample_ratio_mismatch({"control": total - t, "treatment": t}, {"control": 50, "treatment": 50})["mismatch"]
+            out["srm"].append({"true_treatment_share": true_share, "units": total, "detected": fired / 2000})
+    # revenue (numeric, skewed): Welch test false positive rate on A/A
+    hits = sum(stats.welch(list(rng.exponential(20, 2000) * (rng.random(2000) < 0.1)), list(rng.exponential(20, 2000) * (rng.random(2000) < 0.1)))["significant"] for _ in range(2000))
+    out["welch_aa_false_positive_rate"] = {"simulations": 2000, "rate": hits / 2000, "note": "revenue per user: 90% zeros, the rest exponential"}
+    print({k: v for k, v in out.items() if k not in ("peeking", "srm")}, out["srm"], flush=True)
+    save("statistics", out)
