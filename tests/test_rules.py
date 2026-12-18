@@ -91,3 +91,48 @@ def test_split_follows_the_weights():
     f = flag(variants=[{"name": "a", "weight": 1}, {"name": "b", "weight": 3}], off_variant="a")
     share = sum(evaluate(f, f"u{i}")["variant"] == "b" for i in range(40_000)) / 40_000
     assert abs(share - 0.75) < 0.01
+
+
+def test_a_zero_weight_variant_is_never_served():
+    f = flag(variants=[{"name": "a", "weight": 0}, {"name": "b", "weight": 1}, {"name": "c", "weight": 0}], off_variant="a")
+    assert {evaluate(f, f"u{i}")["variant"] for i in range(5000)} == {"b"}
+
+
+@settings(max_examples=200)
+@given(st.text(min_size=1, max_size=20), st.floats(0, 100), st.floats(0, 100))
+def test_raising_the_rollout_never_removes_or_moves_anyone(unit, p1, p2):
+    low, high = sorted((p1, p2))
+    before, after = evaluate(flag(default_rollout=low), unit), evaluate(flag(default_rollout=high), unit)
+    if before["in_experiment"]:
+        assert after["in_experiment"] and after["variant"] == before["variant"]
+
+
+def test_rollout_and_variant_are_independent():
+    """If one hash decided both, the first 10% of a rollout would all get the same variant. Checked over many
+    flags, because any single flag can be a few standard errors off by chance (the README reports one at 4.3)."""
+    z = []
+    for k in range(30):
+        f = flag(key=f"exp-{k}", default_rollout=10)
+        results = [evaluate(f, f"u{i}") for i in range(20_000)]
+        variants = [r["variant"] for r in results if r["in_experiment"]]
+        z.append((variants.count("treatment") / len(variants) - 0.5) / (0.5 / len(variants) ** 0.5))
+    assert max(abs(x) for x in z) < 4 and (sum(x * x for x in z) / len(z)) ** 0.5 < 1.35
+
+
+def test_two_flags_split_the_same_users_differently():
+    a, b = flag(key="exp-a"), flag(key="exp-b")
+    same = sum(evaluate(a, f"u{i}")["variant"] == evaluate(b, f"u{i}")["variant"] for i in range(20_000)) / 20_000
+    assert abs(same - 0.5) < 0.02
+
+
+def test_the_same_salt_gives_the_same_split():
+    """Deliberate: two flags that must move together can share a salt."""
+    a, b = flag(key="exp-a", salt="shared"), flag(key="exp-b", salt="shared")
+    assert all(evaluate(a, f"u{i}")["variant"] == evaluate(b, f"u{i}")["variant"] for i in range(2000))
+
+
+def test_generated_vectors_cover_every_reason():
+    cases = vectors.generate(200)["cases"]
+    reasons = {c["expected"]["reason"].split(":")[0] + (":not_in_rollout" if c["expected"]["reason"].endswith("not_in_rollout") else "") for c in cases}
+    assert reasons == {"disabled", "override", "rule", "rule:not_in_rollout", "default", "default:not_in_rollout"}
+    assert all(evaluate(c["flag"], c["unit"], c["context"]) == c["expected"] for c in cases)
