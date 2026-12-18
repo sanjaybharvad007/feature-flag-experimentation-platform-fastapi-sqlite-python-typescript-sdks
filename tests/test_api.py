@@ -109,3 +109,62 @@ def test_units_outside_the_experiment_are_not_logged(client):
     client.post("/v1/evaluate", json={"flag": "checkout", "unit": "vip"}, headers=SDK)
     client.post("/v1/evaluate", json={"flag": "checkout", "unit": "someone"}, headers=SDK)
     assert client.app.state.store.exposure_counts("checkout") == {}
+
+
+def test_batches_and_their_limits(with_flag):
+    c = with_flag
+    r = c.post("/v1/exposures", json=[{"flag": "checkout", "unit": "u1", "variant": "control"}, {"flag": "checkout", "unit": "u1", "variant": "treatment"}], headers=SDK)
+    assert r.json() == {"received": 2, "new": 1}
+    assert c.post("/v1/events", json=[{"unit": "u1", "metric": "purchase"}, {"unit": "u1", "metric": "revenue", "value": 12.5}], headers=SDK).json() == {"received": 2}
+    assert c.post("/v1/exposures", json=[{"flag": "checkout", "unit": "", "variant": "control"}], headers=SDK).status_code == 422
+    assert c.post("/v1/events", json=[{"unit": "u", "metric": "m"}] * 5001, headers=SDK).status_code == 413
+
+
+def test_experiment_results_end_to_end(with_flag):
+    c = with_flag
+    exposures, events = [], []
+    for i in range(2000):
+        variant = "treatment" if i % 2 else "control"
+        exposures.append({"flag": "checkout", "unit": f"u{i}", "variant": variant})
+        if (i // 2) % (5 if variant == "treatment" else 10) == 0:           # every 5th treatment unit, every 10th control unit
+            events.append({"unit": f"u{i}", "metric": "purchase", "value": 30.0})
+    c.post("/v1/exposures", json=exposures, headers=SDK)
+    c.post("/v1/events", json=events, headers=SDK)
+    r = c.get("/v1/experiments/checkout/results?metric=purchase", headers=READER).json()
+    cmp = r["comparisons"]["treatment"]
+    assert r["units"] == {"control": 1000, "treatment": 1000} and r["control"] == "control" and not r["srm"]["mismatch"]
+    assert cmp["rate_a"] == 0.1 and cmp["rate_b"] == 0.2 and cmp["significant"] and cmp["ci_low"] > 0
+    numeric = c.get("/v1/experiments/checkout/results?metric=purchase&binary=false", headers=READER).json()
+    assert numeric["comparisons"]["treatment"]["mean_b"] == pytest.approx(6.0) and numeric["means"]["control"] == pytest.approx(3.0)
+    assert c.get("/v1/experiments/checkout/results?metric=purchase&control=zzz", headers=READER).status_code == 422
+
+
+def test_results_flag_a_sample_ratio_mismatch(with_flag):
+    c = with_flag
+    rows = [{"flag": "checkout", "unit": f"u{i}", "variant": "control" if i % 10 < 6 else "treatment"} for i in range(5000)]      # 60/40 on a 50/50 flag
+    c.post("/v1/exposures", json=rows, headers=SDK)
+    assert c.get("/v1/experiments/checkout/results?metric=purchase", headers=READER).json()["srm"]["mismatch"] is True
+
+
+def test_sample_size_endpoint(client):
+    assert 14_000 < client.get("/v1/experiments/sample-size?base_rate=0.1&relative_lift=0.1", headers=READER).json()["per_variant"] < 15_500
+    assert client.get("/v1/experiments/sample-size?base_rate=0.1&relative_lift=0", headers=READER).status_code == 422
+
+
+def test_health_dashboard_and_openapi(with_flag):
+    c = with_flag
+    assert c.get("/health").json()["ruleset_version"] == 1
+    page = c.get("/dashboard")
+    assert page.status_code == 200 and "/v1/flags" in page.text and "sample ratio mismatch" in page.text
+    assert {"/v1/flags", "/v1/sdk/ruleset", "/v1/evaluate", "/v1/experiments/{key}/results"} <= set(c.get("/openapi.json").json()["paths"])
+
+
+def test_app_from_env(monkeypatch, tmp_path):
+    monkeypatch.setenv("FLAGD_DB", str(tmp_path / "f.sqlite"))
+    monkeypatch.setenv("FLAGD_KEYS", "s3cret=admin,abc=sdk")
+    c = TestClient(api.app_from_env())
+    assert c.post("/v1/flags", json=ab_flag(), headers={"x-api-key": "s3cret"}).status_code == 201
+    assert c.get("/v1/sdk/ruleset", headers={"x-api-key": "abc"}).status_code == 200 and c.get("/v1/flags", headers=ADMIN).status_code == 401
+    monkeypatch.setenv("FLAGD_KEYS", "x=superuser")
+    with pytest.raises(ValueError):
+        api.app_from_env()
