@@ -44,3 +44,30 @@ def test_welch_matches_scipy_at_experiment_sizes():
     r, ref = stats.welch(list(a), list(b)), sps.ttest_ind(b, a, equal_var=False)
     assert r["z"] == pytest.approx(ref.statistic) and r["p_value"] == pytest.approx(ref.pvalue, rel=0.02)
     assert r["difference"] == pytest.approx(b.mean() - a.mean())
+
+
+def test_srm_passes_a_fair_split_and_catches_a_broken_one():
+    fair = stats.sample_ratio_mismatch({"control": 5040, "treatment": 4960}, {"control": 50, "treatment": 50})
+    assert not fair["mismatch"] and fair["p_value"] == pytest.approx(sps.chisquare([5040, 4960]).pvalue)
+    broken = stats.sample_ratio_mismatch({"control": 5300, "treatment": 4700}, {"control": 50, "treatment": 50})
+    assert broken["mismatch"] and broken["p_value"] < 1e-6
+
+
+def test_srm_respects_unequal_weights_and_ignores_zero_weight_variants():
+    r = stats.sample_ratio_mismatch({"a": 900, "b": 100}, {"a": 90, "b": 10, "c": 0})
+    assert not r["mismatch"] and r["expected"] == {"a": 900.0, "b": 100.0}
+    assert stats.sample_ratio_mismatch({}, {"a": 1, "b": 1})["p_value"] == 1.0
+
+
+def test_sample_size_against_the_textbook_formula_and_its_own_power():
+    n = stats.sample_size(0.10, 0.10)
+    assert 14_000 < n < 15_500                                    # the well-known "about 14,750 per arm" for 10% -> 11%
+    rng = np.random.default_rng(1)
+    hits = sum(stats.two_proportions(int(rng.binomial(n, 0.10)), n, int(rng.binomial(n, 0.11)), n)["significant"] for _ in range(1000))
+    assert 0.76 < hits / 1000 < 0.84                              # designed for 80% power
+
+
+def test_sample_size_grows_as_the_effect_shrinks():
+    assert stats.sample_size(0.1, 0.05) > 3.5 * stats.sample_size(0.1, 0.10)
+    with pytest.raises(ValueError):
+        stats.sample_size(0.1, 0.0)
