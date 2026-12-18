@@ -141,3 +141,88 @@ flags.track(userId, "purchase", 39.0);
 ```
 
 ## Design
+
+### Bucketing (`flagd/hashing.py`, `sdk/typescript/src/hash.ts`)
+
+A user is placed in one of 10,000 buckets by hashing `"<salt>:<user id>"`: 32-bit FNV-1a over the UTF-8
+bytes, then the MurmurHash3 finaliser, modulo 10,000. Both are a few lines in any language and need only
+32-bit integer arithmetic, which matters in JavaScript, where numbers are doubles (the TypeScript uses
+`Math.imul` and `>>> 0`).
+
+Two separate hashes are taken per decision: `"<salt>:rollout:<user>"` decides whether the user is inside
+the rollout and `"<salt>:variant:<user>"` decides which variant. With one hash for both, the first 10% of
+buckets would all fall on the same side of a 50/50 split. With two, a rollout can be raised from 10% to
+20% without moving anyone already in, and without touching anyone's variant.
+
+The salt defaults to the flag key, so two experiments split the same users independently. Giving two flags
+the same salt makes them move together, which is occasionally what is wanted.
+
+### Rules (`flagd/rules.py`, `sdk/typescript/src/rules.ts`)
+
+First match wins: disabled, then per-user override, then the first rule whose conditions all hold, then
+the default rollout. Every result carries a reason (`rule:0`, `default:not_in_rollout`, ...), which is what
+makes "why did this user get that?" answerable. Eleven operators: `eq`, `neq`, `in`, `not_in`, `gt`, `gte`,
+`lt`, `lte`, `contains`, `starts_with`, `exists`.
+
+Cross-language details that had to be pinned down, each of which was a real difference between Python and
+JavaScript:
+
+| Case | Python by default | JavaScript by default | Rule here |
+|---|---|---|---|
+| `True == 1` | true | `true === 1` is false | booleans equal only booleans |
+| rounding 0.5 | `round(2.5)` is 2 | `Math.round(2.5)` is 3 | `floor(x + 0.5)` in both |
+| `"10" > 9` | error | true (coerced) | ordering compares numbers only |
+| attribute missing or null | `KeyError` / `None` | `undefined` / `null` | both mean "absent" |
+| attribute named `toString` | no such key | inherited from `Object` | own properties only |
+
+### Service and store (`flagd/api.py`, `flagd/store.py`)
+
+Flags are versioned. `PATCH` with `If-Match: "<version>"` fails with 409 if someone else changed the flag
+since it was read, so two people editing the same flag cannot silently overwrite each other. Every change
+writes the flag, an audit entry (who, what, before, after) and a new ruleset version in one transaction.
+Three roles: `admin` changes flags, `reader` sees flags and results, `sdk` fetches rules and reports data.
+
+SDKs poll `GET /v1/sdk/ruleset` with `If-None-Match`; when nothing changed the answer is `304` with no body.
+`POST /v1/flags/{key}/kill` is the emergency switch: it disables the flag, and the off variant is served
+from the next evaluation (server side) or the next poll (SDKs).
+
+### SDK behaviour under failure (`flagd/client.py`, `sdk/typescript/src/client.ts`)
+
+A flag service that is down must not take the product down. `refresh` never raises; an SDK keeps answering
+from the last ruleset it has, and returns the caller's default if it never had one. Exposures and events
+are buffered, sent in batches, and kept for the next attempt when sending fails. Exposures are sent before
+events, because an event only counts for a user after that user's exposure.
+
+### Statistics (`flagd/stats.py`)
+
+Written with the standard library only and tested against SciPy: a pooled z-test for conversion rates with
+an unpooled interval for the difference, Welch's test for numeric metrics such as revenue per user, a
+chi-square sample-ratio-mismatch check, and a sample-size calculator. An exposure is counted once per user;
+metric events before a user's exposure are excluded.
+
+## Findings
+
+1. **The two SDKs agree on every case tried.** 100,000 evaluations across five independently generated
+   sets, covering every outcome (disabled, override, rule matched, rule matched but outside rollout,
+   default, default outside rollout), with Unicode ids, wrong-typed attributes and fractional percentages.
+   The test suite repeats this with 20,000 fresh cases, seeded by the clock, on every run.
+2. **A hash that looks fine on its own can still be wrong for this job.** FNV-1a alone gives the right
+   rollout share (no flag of 200 was more than 2.2 standard errors off). But the variant split inside the
+   rollout was wrong for 4.5% of flags, up to 52.7% against 47.3%. The rollout hash and the variant hash of
+   the same sequential id are not independent. An experiment on such a flag would start biased, and the
+   sample-ratio check would be the only thing to notice.
+3. **Adding the finaliser brings this to the level of MurmurHash3, not quite to SHA-256.** With it, 0.5%
+   of flags (1 of 200) were beyond 3 standard errors, the same as MurmurHash3 and against 0 of 200 for
+   SHA-256. The one outlier, a flag named `checkout`, was 4.3 standard errors off (47.8% treatment among
+   10,156 users). Over 300 flags in an earlier run the picture was the same: spread 1.00, one outlier. That
+   outlier is more than chance should give in a sample this size, so the hash is good, not perfect.
+4. **The statistics do what they say when used as intended.** 5.1% false positives, 94.9% coverage, 78.9%
+   power against a design of 80%. Welch's test on revenue with 90% zeros also gave 5.2%.
+5. **Peeking breaks the guarantee, and the service does nothing to stop it.** The results endpoint
+   can be called at any time. Looking ten times turns 5% into 19%.
+6. **The sample-ratio check needs volume.** At 10,000 users it catches a 52/48 split 78% of the time but a
+   51/49 split only 10% of the time. At 100,000 it catches 51/49 almost always and 50.5/49.5 in 44% of runs.
+7. **Local evaluation is about 250 times cheaper than asking the server.** 5 microseconds against 1.3
+   milliseconds. The price is staleness: a change reaches an SDK after up to one polling interval.
+8. **Kill-switch delay is the polling interval, exactly.** The slowest of 12 trials was 0.10 s at 0.1 s
+   polling and 0.50 s at 0.5 s. Nothing else adds delay worth measuring.
