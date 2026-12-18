@@ -70,3 +70,74 @@ this was built (Docker, Docker Compose, GitHub Actions, a browser) is listed und
 A flag has variants with weights, an off variant, optional per-user overrides, ordered targeting rules
 (each with conditions and a rollout percentage) and a default rollout. Evaluation is a pure function of
 the flag, the user id and the user's attributes; no state, no network.
+
+## Technologies
+
+Run and tested here:
+
+| Technology | What it does in this project |
+|---|---|
+| Python 3 | service, rules engine, statistics, Python SDK |
+| FastAPI | the HTTP API and its OpenAPI schema |
+| Pydantic | request validation |
+| Uvicorn | the server (tests and experiments run it for real, on a local port) |
+| SQLite | flags, versions, audit log, exposures, events; WAL mode, transactions |
+| TypeScript | the second SDK: hashing, rules engine, client |
+| Node.js 22 | runs the TypeScript directly (type stripping) and its tests (`node:test`) |
+| TypeScript compiler (`tsc`) | strict type check of the SDK |
+| httpx | the Python SDK's HTTP client |
+| HTTP caching (ETag, If-None-Match, If-Match) | cheap polling for SDKs; optimistic locking for edits |
+| NumPy, SciPy | simulation in experiments; SciPy as the reference the statistics are tested against |
+| HTML, CSS, JavaScript | the dashboard |
+| Prometheus text format | `/metrics` |
+| pytest | 145 Python tests |
+| Hypothesis | property tests of bucketing |
+| Matplotlib | figures |
+| Make | task shortcuts |
+
+Written but not run (see [What was not run](#what-was-not-run)): Docker, Docker Compose, GitHub Actions.
+
+## Quick start
+
+```bash
+pip install -r requirements.txt
+python -m pytest -q                                   # 145 tests; the ones that need Node are skipped without it
+cd sdk/typescript && node --test test/*.test.ts       # 14 TypeScript tests (Node 22.18 or newer)
+python examples/quickstart.py                         # a flag, a rollout, an experiment, a kill switch
+```
+
+Run the service:
+
+```bash
+FLAGD_DB=flags.sqlite uvicorn flagd.api:app_from_env --factory --port 8000
+# dashboard: http://localhost:8000/dashboard    API docs: http://localhost:8000/docs
+```
+
+```bash
+curl -s localhost:8000/v1/flags -H 'x-api-key: admin-key' -H 'content-type: application/json' -d '{
+  "key": "new-checkout", "enabled": true,
+  "variants": [{"name": "control", "weight": 50}, {"name": "treatment", "weight": 50}],
+  "rules": [{"conditions": [{"attribute": "country", "op": "in", "value": ["US", "CA"]}], "rollout": 20}],
+  "default_rollout": 0}'
+```
+
+Python:
+
+```python
+from flagd.client import Client
+flags = Client("http://localhost:8000", "sdk-key").start()         # loads rules, polls in the background
+if flags.variant("new-checkout", user_id, {"country": "US"}, default="control") == "treatment":
+    ...
+flags.track(user_id, "purchase", 39.0)
+```
+
+TypeScript:
+
+```ts
+import { Client } from "./sdk/typescript/src/index.ts";
+const flags = await new Client({ baseUrl: "http://localhost:8000", apiKey: "sdk-key" }).start();
+if (flags.variant("new-checkout", userId, { country: "US" }, "control") === "treatment") { /* ... */ }
+flags.track(userId, "purchase", 39.0);
+```
+
+## Design
