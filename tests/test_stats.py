@@ -71,3 +71,31 @@ def test_sample_size_grows_as_the_effect_shrinks():
     assert stats.sample_size(0.1, 0.05) > 3.5 * stats.sample_size(0.1, 0.10)
     with pytest.raises(ValueError):
         stats.sample_size(0.1, 0.0)
+
+
+def test_false_positive_rate_of_an_a_a_test_is_alpha():
+    rng = np.random.default_rng(2)
+    hits = sum(stats.two_proportions(int(rng.binomial(5000, 0.1)), 5000, int(rng.binomial(5000, 0.1)), 5000)["significant"] for _ in range(2000))
+    assert 0.035 < hits / 2000 < 0.065
+
+
+def test_confidence_interval_covers_the_truth_95_percent_of_the_time():
+    rng = np.random.default_rng(3)
+    covered = 0
+    for _ in range(2000):
+        r = stats.two_proportions(int(rng.binomial(4000, 0.10)), 4000, int(rng.binomial(4000, 0.12)), 4000)
+        covered += r["ci_low"] <= 0.02 <= r["ci_high"]
+    assert 0.935 < covered / 2000 < 0.965
+
+
+def test_analyse_compares_each_variant_with_the_control():
+    data = {"control": [0] * 900 + [1] * 100, "b": [0] * 870 + [1] * 130, "c": [0] * 500 + [3.0] * 500}
+    out = stats.analyse(data, {"control": 1, "b": 1, "c": 1}, "control")
+    assert set(out["comparisons"]) == {"b", "c"} and out["comparisons"]["b"]["rate_b"] == 0.13 and out["units"] == {"control": 1000, "b": 1000, "c": 1000}
+    numeric = stats.analyse(data, {"control": 1, "b": 1, "c": 1}, "control", binary=False)
+    assert numeric["comparisons"]["c"]["mean_b"] == 1.5 and numeric["means"]["control"] == 0.1
+
+
+def test_analyse_with_too_little_data():
+    out = stats.analyse({"control": [1], "b": []}, {"control": 1, "b": 1}, "control")
+    assert out["comparisons"] == {} and out["means"]["b"] is None
