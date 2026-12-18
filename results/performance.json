@@ -1,0 +1,45 @@
+{
+ "python_local_microseconds": 5.246015829998214,
+ "ruleset": {
+  "flags": 200,
+  "bytes_full": 70295,
+  "bytes_not_modified": 0,
+  "full_ms_p50": 8.252909000475483,
+  "not_modified_ms_p50": 1.0353400002713897
+ },
+ "server_evaluate_ms": {
+  "p50": 1.2992870006200974,
+  "p99": 2.452456000355596,
+  "requests_per_second_one_connection": 726.6305887536928
+ },
+ "python_sdk_microseconds_including_exposure_buffering": 5.82507183999951,
+ "exposure_delivery": {
+  "exposures": 100186,
+  "seconds": 0.3281263199996829,
+  "per_second": 305326.27556026203
+ },
+ "kill_switch": [
+  {
+   "poll_seconds": 0.1,
+   "trials": 12,
+   "mean_seconds": 0.06249651499994494,
+   "max_seconds": 0.10272242500013817
+  },
+  {
+   "poll_seconds": 0.5,
+   "trials": 12,
+   "mean_seconds": 0.31360070416659863,
+   "max_seconds": 0.5027046599998357
+  },
+  {
+   "poll_seconds": 2.0,
+   "trials": 6,
+   "mean_seconds": 1.4188482478334663,
+   "max_seconds": 2.0043475480006236
+  }
+ ],
+ "kill_switch_server_side": {
+  "reason_on_next_request": "disabled",
+  "seconds": 0.012801574999684817
+ }
+}
