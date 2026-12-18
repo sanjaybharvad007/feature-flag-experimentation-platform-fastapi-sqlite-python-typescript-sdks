@@ -226,3 +226,82 @@ metric events before a user's exposure are excluded.
    milliseconds. The price is staleness: a change reaches an SDK after up to one polling interval.
 8. **Kill-switch delay is the polling interval, exactly.** The slowest of 12 trials was 0.10 s at 0.1 s
    polling and 0.50 s at 0.5 s. Nothing else adds delay worth measuring.
+
+## Results
+
+### Cross-language agreement
+
+| Set | Evaluations | Disagreements | Hash values | Disagreements | Python | TypeScript |
+|---|---|---|---|---|---|---|
+| 1 | 20,000 | 0 | 63 | 0 | 5.0 µs | 2.3 µs |
+| 2 | 20,000 | 0 | 63 | 0 | 5.0 µs | 1.9 µs |
+| 3 | 20,000 | 0 | 63 | 0 | 4.8 µs | 2.2 µs |
+| 4 | 20,000 | 0 | 63 | 0 | 4.8 µs | 2.3 µs |
+| 5 | 20,000 | 0 | 63 | 0 | 4.9 µs | 2.0 µs |
+
+In each set roughly half of the cases end outside the default rollout, a quarter inside it, a tenth are
+disabled flags, and the rest are rule and override outcomes; all six outcomes occur at least 650 times.
+
+### Bucketing quality
+
+200 flag names, 100,000 sequential ids (`u0` to `u99999`) each, a 10% rollout and a 50/50 split. For each
+flag: how many standard errors is the treatment share inside the rollout away from 50%?
+
+| Hash | Spread of z (ideal 1.0) | Flags beyond 3 (chance: 0.3%) | Worst flag |
+|---|---|---|---|
+| FNV-1a alone | 1.50 | 4.5% | 5.3 (52.7% treatment) |
+| FNV-1a + finaliser (used) | 0.98 | 0.5% | 4.3 (47.8% treatment) |
+| MurmurHash3 | 0.98 | 0.5% | 3.4 (48.3% treatment) |
+| SHA-256, first 4 bytes | 0.98 | 0.0% | 2.6 (48.7% treatment) |
+
+The rollout share itself (10% asked) was fine for all four: spread 0.87 to 1.09, at most 1% of flags beyond 3.
+
+![Bucketing](results/figures/bucketing.png)
+
+| Rollout asked | Achieved (300,000 users) | Users removed when raised to this |
+|---|---|---|
+| 0.1% | 0.097% | 0 |
+| 1% | 1.016% | 0 |
+| 5% | 5.044% | 0 |
+| 10% | 10.073% | 0 |
+| 25% | 25.058% | 0 |
+| 50% | 50.120% | 0 |
+| 100% | 100.000% | 0 |
+
+### Statistical validity
+
+| Property | Promised | Measured |
+|---|---|---|
+| False positives, conversion rate, A/A | 5% | 5.1% (10,000 simulations) |
+| False positives, revenue per user, A/A | 5% | 5.2% (2,000 simulations) |
+| Interval coverage | 95% | 94.9% (10,000) |
+| Power at 14,751 users per variant (10% to 11%) | 80% | 78.9% (10,000) |
+
+| Looks at the data | False positives in A/A tests |
+|---|---|
+| 1 | 4.7% |
+| 2 | 8.4% |
+| 5 | 14.5% |
+| 10 | 19.2% |
+| 20 | 26.0% |
+
+| True treatment share (configured 50%) | Flagged at 10,000 users | Flagged at 100,000 users |
+|---|---|---|
+| 50.0% | 0.05% | 0.1% |
+| 50.5% | 1.6% | 43.8% |
+| 51.0% | 10.2% | 99.9% |
+| 52.0% | 77.6% | 100% |
+
+![Statistics](results/figures/statistics.png)
+
+### Performance
+
+| Operation | Time |
+|---|---|
+| Evaluate locally, Python (two-condition rule, then default rollout) | 5.2 µs |
+| Evaluate through the Python SDK, including the exposure buffer | 5.8 µs |
+| Evaluate locally, TypeScript | 1.9 to 2.3 µs |
+| `POST /v1/evaluate` on the server, one connection | median 1.3 ms, 99th percentile 2.5 ms |
+| Ruleset poll, 200 flags, changed | 8.3 ms, 70,295 bytes |
+| Ruleset poll, unchanged (304) | 1.0 ms, no body |
+| Deliver 100,186 buffered exposures | 0.33 s |
