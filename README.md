@@ -305,3 +305,72 @@ The rollout share itself (10% asked) was fine for all four: spread 0.87 to 1.09,
 | Ruleset poll, 200 flags, changed | 8.3 ms, 70,295 bytes |
 | Ruleset poll, unchanged (304) | 1.0 ms, no body |
 | Deliver 100,186 buffered exposures | 0.33 s |
+
+### Kill switch
+
+| SDK polling interval | Mean delay | Slowest |
+|---|---|---|
+| 0.1 s | 0.06 s | 0.10 s |
+| 0.5 s | 0.31 s | 0.50 s |
+| 2.0 s | 1.42 s | 2.00 s |
+
+Server-side evaluation served the off variant on the next request, 13 ms after the switch.
+
+![Kill switch](results/figures/kill_switch.png)
+
+### One experiment through the whole system
+
+Planted: control converts at 10%, treatment at 12%. Sample size planned for a 20% relative lift: 3,841 per variant.
+
+| | Control | Treatment |
+|---|---|---|
+| Users | 3,820 | 3,862 |
+| Conversion | 9.6% | 12.5% |
+
+Difference 2.9 points, 95% interval 1.5 to 4.3 (true value 2.0), p = 0.0001. Sample-ratio check p = 0.63.
+The estimate is high, as single experiments often are; the interval contains the truth.
+
+## What did not work
+
+* **The first independence test failed on the first flag name tried.** It checked that the variant split
+  inside a 10% rollout was within 2 points of 50/50 for a flag called `checkout`, and got 52.2%. That led to
+  the bucketing experiment and to finding 3: this one name is an outlier at 4.3 standard errors, and the
+  hash is otherwise indistinguishable from MurmurHash3. The test now covers 30 flags and bounds the spread.
+  The hash was kept. Replacing it with SHA-256 would remove the outlier at several times the cost in
+  Python and with an asynchronous API in browsers.
+* **The store returned garbage under concurrent updates.** One SQLite connection was shared between
+  threads, writes took a lock, and reads did not. Two threads stepping cursors on the same connection got
+  each other's rows; a test with five writer threads failed with a JSON parse error on the first run. Every
+  read now goes through the same lock.
+* **An API test asserted the wrong conversion rate.** It marked every user whose index was a multiple of 5
+  as a converter in treatment, forgetting that treatment users had odd indices. The service's answer (10%)
+  was right and the test's expectation (20%) was wrong.
+* **`node --test test/` ran nothing.** Node treated the directory as one file and reported a single failed
+  test. The command needs a file pattern.
+* **Equality had to be redefined.** The first version used each language's own `==`. Python says `True == 1`;
+  JavaScript's `===` does not. The random cases include wrong-typed attributes on purpose, which is how
+  this would have been found; it was fixed before the first cross-language run.
+* **Sequential testing is not implemented.** Finding 5 shows the problem; the usual answers (group
+  sequential boundaries, or always-valid p-values) are not here. The dashboard shows a p-value that is only
+  valid if looked at once.
+
+## Limitations
+
+* The results endpoint has no protection against peeking and no correction for testing several variants or
+  several metrics at once.
+* One SQLite file on one machine. Exposures and events for a large product belong in an event pipeline and
+  a warehouse, with the analysis run there; this design is for understanding the method, and for small traffic.
+* SDKs poll. There is no streaming connection, so a kill switch takes up to one polling interval to arrive.
+* The TypeScript client was tested under Node with the global `fetch`, not in a browser. In a browser the
+  SDK key is visible to users; a real deployment would evaluate on a server or use a client-side key that
+  can only read flags meant for clients.
+* API keys are static strings compared in plain text, with no TLS in the service itself, no rotation, and
+  coarse roles.
+* The z-test treats users as independent. Metrics counted per page view or per session, where one user
+  contributes many correlated observations, need a different variance estimate (the delta method).
+* No variance reduction (CUPED), no stratification, no handling of novelty effects.
+* The hash is 32-bit. Above about a hundred thousand users some pairs share a hash value; that does not bias
+  a split but it is one more reason to prefer a 64-bit hash at very large scale.
+* Bucketing quality was measured on sequential ids with one prefix and 200 flag names. Other id shapes
+  were only covered by the smaller unit tests.
+* Timings come from a two-core machine with client and server sharing it.
