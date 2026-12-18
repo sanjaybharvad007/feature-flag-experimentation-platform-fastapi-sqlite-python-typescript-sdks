@@ -73,3 +73,42 @@ class Client:
             if len(self._exposures) >= self.flush_at:
                 self.flush()
         return result
+
+    def variant(self, flag_key: str, unit: str, context: dict = None, default: str = None) -> str:
+        result = self.evaluate(flag_key, unit, context)
+        if result is None:
+            self.stats["defaults_served"] += 1
+            return default
+        return result["variant"]
+
+    def track(self, unit: str, metric: str, value: float = 1.0):
+        with self._lock:
+            self._events.append({"unit": unit, "metric": metric, "value": value})
+        if len(self._events) >= self.flush_at:
+            self.flush()
+
+    # delivery ------------------------------------------------------------------------------------------
+    def flush(self) -> bool:
+        """Send buffered exposures and events. On failure they are kept for the next attempt."""
+        with self._lock:
+            exposures, events, self._exposures, self._events = self._exposures, self._events, [], []
+        ok = True
+        for path, rows in (("/v1/exposures", exposures), ("/v1/events", events)):   # exposures first: an event counts only after its exposure
+            for i in range(0, len(rows), 5000):
+                chunk = rows[i:i + 5000]
+                try:
+                    self._http.post(path, json=chunk).raise_for_status()
+                except httpx.HTTPError:
+                    ok = False
+                    self.stats["flush_errors"] += 1
+                    with self._lock:
+                        (self._exposures if path == "/v1/exposures" else self._events).extend(rows[i:])
+                    break
+        return ok
+
+    def close(self):
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=5)
+        self.flush()
+        self._http.close()
