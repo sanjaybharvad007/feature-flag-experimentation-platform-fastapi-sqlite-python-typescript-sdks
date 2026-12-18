@@ -1,0 +1,89 @@
+{
+ "runs": [
+  {
+   "seed": 101,
+   "cases": 20000,
+   "mismatches": 0,
+   "hash_vectors": 63,
+   "hash_mismatches": 0,
+   "python_microseconds_per_evaluation": 4.988975800006301,
+   "typescript_microseconds_per_evaluation": 2.30516145,
+   "reasons": {
+    "rule:not_in_rollout": 2059,
+    "default:not_in_rollout": 9705,
+    "default": 4672,
+    "override": 677,
+    "rule": 1062,
+    "disabled": 1825
+   }
+  },
+  {
+   "seed": 102,
+   "cases": 20000,
+   "mismatches": 0,
+   "hash_vectors": 63,
+   "hash_mismatches": 0,
+   "python_microseconds_per_evaluation": 4.951489750010296,
+   "typescript_microseconds_per_evaluation": 1.8501904999999996,
+   "reasons": {
+    "default:not_in_rollout": 9454,
+    "default": 4786,
+    "override": 718,
+    "rule": 925,
+    "rule:not_in_rollout": 1992,
+    "disabled": 2125
+   }
+  },
+  {
+   "seed": 103,
+   "cases": 20000,
+   "mismatches": 0,
+   "hash_vectors": 63,
+   "hash_mismatches": 0,
+   "python_microseconds_per_evaluation": 4.799942549971092,
+   "typescript_microseconds_per_evaluation": 2.149636149999999,
+   "reasons": {
+    "default:not_in_rollout": 9735,
+    "rule:not_in_rollout": 1996,
+    "default": 4530,
+    "override": 681,
+    "rule": 1048,
+    "disabled": 2010
+   }
+  },
+  {
+   "seed": 104,
+   "cases": 20000,
+   "mismatches": 0,
+   "hash_vectors": 63,
+   "hash_mismatches": 0,
+   "python_microseconds_per_evaluation": 4.826741399983803,
+   "typescript_microseconds_per_evaluation": 2.2817323,
+   "reasons": {
+    "default:not_in_rollout": 9651,
+    "default": 4594,
+    "disabled": 2145,
+    "rule:not_in_rollout": 2017,
+    "override": 677,
+    "rule": 916
+   }
+  },
+  {
+   "seed": 105,
+   "cases": 20000,
+   "mismatches": 0,
+   "hash_vectors": 63,
+   "hash_mismatches": 0,
+   "python_microseconds_per_evaluation": 4.897530850030307,
+   "typescript_microseconds_per_evaluation": 2.0056432,
+   "reasons": {
+    "rule:not_in_rollout": 1964,
+    "default": 4600,
+    "default:not_in_rollout": 9691,
+    "rule": 1049,
+    "disabled": 2045,
+    "override": 651
+   }
+  }
+ ]
+}
