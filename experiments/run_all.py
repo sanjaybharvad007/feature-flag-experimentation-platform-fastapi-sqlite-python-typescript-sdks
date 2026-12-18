@@ -179,3 +179,105 @@ def statistics():
     out["welch_aa_false_positive_rate"] = {"simulations": 2000, "rate": hits / 2000, "note": "revenue per user: 90% zeros, the rest exponential"}
     print({k: v for k, v in out.items() if k not in ("peeking", "srm")}, out["srm"], flush=True)
     save("statistics", out)
+
+
+def performance():
+    """Local evaluation, the service's endpoints, and how fast a kill switch reaches an SDK."""
+    out = {}
+    flag = rules.validate(ab_flag(default_rollout=50, rules=[{"conditions": [{"attribute": "country", "op": "in", "value": ["US", "CA"]}, {"attribute": "age", "op": "gte", "value": 18}], "rollout": 20}]))
+    units = [f"user-{i}" for i in range(200_000)]
+    context = {"country": "DE", "age": 30, "plan": "pro"}
+    t0 = time.perf_counter()
+    for u in units:
+        rules.evaluate(flag, u, context)
+    out["python_local_microseconds"] = 1e6 * (time.perf_counter() - t0) / len(units)
+
+    store = Store()
+    with LiveServer(api.create_app(store)) as live:
+        http = httpx.Client(base_url=live.url, headers=ADMIN)
+        for i in range(200):                                        # a realistic ruleset: 200 flags
+            http.post("/v1/flags", json=ab_flag(f"flag-{i}", default_rollout=50, rules=flag["rules"])).raise_for_status()
+        timed = lambda fn, n: sorted(_time(fn) for _ in range(n))
+        full = timed(lambda: http.get("/v1/sdk/ruleset"), 200)
+        etag = http.get("/v1/sdk/ruleset").headers["etag"]
+        cached = timed(lambda: http.get("/v1/sdk/ruleset", headers={"If-None-Match": etag}), 500)
+        evaluate = timed(lambda: http.post("/v1/evaluate", json={"flag": "flag-7", "unit": "u1", "context": context, "log_exposure": False}), 1000)
+        out["ruleset"] = {"flags": 200, "bytes_full": len(http.get("/v1/sdk/ruleset").content), "bytes_not_modified": 0,
+                          "full_ms_p50": 1000 * full[len(full) // 2], "not_modified_ms_p50": 1000 * cached[len(cached) // 2]}
+        out["server_evaluate_ms"] = {"p50": 1000 * evaluate[500], "p99": 1000 * evaluate[990], "requests_per_second_one_connection": 1 / pystats.mean(evaluate)}
+
+        sdk = Client(live.url, "sdk-key", flush_at=10 ** 9)
+        sdk.refresh()
+        t0 = time.perf_counter()
+        for u in units:
+            sdk.variant("flag-7", u, context)
+        out["python_sdk_microseconds_including_exposure_buffering"] = 1e6 * (time.perf_counter() - t0) / len(units)
+        pending = len(sdk._exposures)
+        t0 = time.perf_counter()
+        sdk.flush()
+        out["exposure_delivery"] = {"exposures": pending, "seconds": time.perf_counter() - t0, "per_second": pending / (time.perf_counter() - t0)}
+        sdk.close()
+
+        out["kill_switch"] = []
+        for poll in (0.1, 0.5, 2.0):
+            delays = []
+            for trial in range(12 if poll < 2 else 6):
+                key = f"kill-{poll}-{trial}"
+                http.post("/v1/flags", json=ab_flag(key)).raise_for_status()
+                sdk = Client(live.url, "sdk-key", poll_seconds=poll).start()
+                time.sleep(poll * (trial % 4) / 4 + 0.01)           # press the button at different points of the polling cycle
+                t0 = time.perf_counter()
+                http.post(f"/v1/flags/{key}/kill").raise_for_status()
+                while sdk.evaluate(key, "u1")["reason"] != "disabled":
+                    time.sleep(0.002)
+                delays.append(time.perf_counter() - t0)
+                sdk.close()
+            out["kill_switch"].append({"poll_seconds": poll, "trials": len(delays), "mean_seconds": pystats.mean(delays), "max_seconds": max(delays)})
+            print(out["kill_switch"][-1], flush=True)
+        http.post("/v1/flags", json=ab_flag("server-side")).raise_for_status()
+        t0 = time.perf_counter()
+        http.post("/v1/flags/server-side/kill")
+        r = httpx.post(live.url + "/v1/evaluate", json={"flag": "server-side", "unit": "u1"}, headers={"x-api-key": "sdk-key"}).json()
+        out["kill_switch_server_side"] = {"reason_on_next_request": r["reason"], "seconds": time.perf_counter() - t0}
+    print({k: v for k, v in out.items() if k != "kill_switch"}, flush=True)
+    save("performance", out)
+
+
+def _time(fn) -> float:
+    t0 = time.perf_counter()
+    fn()
+    return time.perf_counter() - t0
+
+
+def experiment():
+    """One experiment through the whole system, with a planted effect, read back from the results endpoint."""
+    rng = np.random.default_rng(7)
+    store = Store()
+    with LiveServer(api.create_app(store)) as live:
+        http = httpx.Client(base_url=live.url, headers=ADMIN)
+        http.post("/v1/flags", json=ab_flag("new-checkout")).raise_for_status()
+        need = stats.sample_size(0.10, 0.20)
+        sdk = Client(live.url, "sdk-key", flush_at=2000)
+        sdk.refresh()
+        for i in range(2 * need):
+            unit = f"user-{i}"
+            variant = sdk.variant("new-checkout", unit)
+            if rng.random() < (0.10 if variant == "control" else 0.12):         # the planted truth: 10% -> 12%
+                sdk.track(unit, "purchase", float(rng.exponential(30)))
+        sdk.close()
+        binary = http.get("/v1/experiments/new-checkout/results?metric=purchase").json()
+        numeric = http.get("/v1/experiments/new-checkout/results?metric=purchase&binary=false").json()
+    out = {"planted": {"control_rate": 0.10, "treatment_rate": 0.12, "difference": 0.02}, "planned_per_variant": need, "units": binary["units"], "srm": binary["srm"],
+           "conversion": binary["comparisons"]["treatment"], "revenue_per_user": numeric["comparisons"]["treatment"]}
+    print(json.dumps(out, indent=1), flush=True)
+    save("experiment", out)
+
+
+EXPERIMENTS = {"cross_language": cross_language, "statistics": statistics, "performance": performance, "experiment": experiment, "bucketing": bucketing}
+
+if __name__ == "__main__":
+    for name in sys.argv[1:] or list(EXPERIMENTS):
+        t0 = time.time()
+        print(f"== {name}", flush=True)
+        EXPERIMENTS[name]()
+        print(f"   {time.time() - t0:.0f} s", flush=True)
