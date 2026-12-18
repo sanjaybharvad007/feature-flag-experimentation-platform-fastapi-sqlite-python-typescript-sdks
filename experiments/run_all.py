@@ -55,3 +55,79 @@ def murmur3_32(data: bytes, seed: int = 0) -> int:
         k = (k * 0x1B873593) & m
         h ^= k
     return hashing.fmix32(h ^ n)
+
+
+def bucketing():
+    """Is 10% really 10%, and is the variant split inside a rollout really 50/50, for sequential user ids?
+
+    For each of 200 flag names: 100,000 ids u0..u99999, a 10% rollout, a 50/50 split. Two z-scores per flag:
+    the rollout share against 10%, and the treatment share inside the rollout against 50%. A sound hash gives
+    z-scores with standard deviation 1 and about 0.3% of them beyond 3.
+    """
+    words = ["checkout", "search", "pricing", "onboarding", "new-ui", "reco", "exp", "flag", "cart", "signup"]
+    salts = [words[k] if k < 10 else f"{words[k % 10]}-{k // 10}" for k in range(200)]
+    ids = [f"u{i}" for i in range(100_000)]
+    functions = {
+        "fnv1a_only": lambda s: hashing.fnv1a32(s.encode()),
+        "fnv1a_fmix (used)": hashing.hash32,
+        "murmur3_32": lambda s: murmur3_32(s.encode()),
+        "sha256_first_4_bytes": lambda s: int.from_bytes(hashlib.sha256(s.encode()).digest()[:4], "big"),
+    }
+    out = {"flags": len(salts), "ids_per_flag": len(ids), "functions": {}}
+    for name, fn in functions.items():
+        t0 = time.perf_counter()
+        z_roll, z_split, worst = [], [], None
+        for salt in salts:
+            r = np.fromiter((fn(f"{salt}:rollout:{u}") % 10_000 for u in ids), dtype=np.int64, count=len(ids))
+            v = np.fromiter((fn(f"{salt}:variant:{u}") % 10_000 for u in ids), dtype=np.int64, count=len(ids))
+            inside = r < 1000
+            z_roll.append(float((inside.mean() - 0.1) / np.sqrt(0.09 / len(ids))))
+            z_split.append(float(((v[inside] < 5000).mean() - 0.5) / (0.5 / np.sqrt(inside.sum()))))
+            if worst is None or abs(z_split[-1]) > abs(worst[1]):
+                worst = (salt, z_split[-1], float((v[inside] < 5000).mean()))
+        summary = lambda z: {"sd": float(np.std(z)), "max_abs": float(np.max(np.abs(z))), "share_beyond_3": float(np.mean(np.abs(z) > 3))}
+        out["functions"][name] = {"rollout_share": summary(z_roll), "split_inside_rollout": summary(z_split),
+                                  "worst_flag": {"name": worst[0], "z": worst[1], "treatment_share": worst[2]}, "seconds": time.perf_counter() - t0}
+        print(name, out["functions"][name], flush=True)
+
+    # the engine itself: achieved rollout at several settings, and monotonic growth
+    f = lambda percent: rules.validate(ab_flag("rollout-check", default_rollout=percent))
+    n = 300_000
+    out["rollout_accuracy"] = []
+    previous = set()
+    for percent in (0.1, 1, 5, 10, 25, 50, 100):
+        inside = {i for i in range(n) if rules.in_rollout(f(percent), f"user-{i}", percent)}
+        out["rollout_accuracy"].append({"asked_percent": percent, "achieved_percent": 100 * len(inside) / n, "units_removed_when_raised": len(previous - inside)})
+        previous = inside
+    print(out["rollout_accuracy"], flush=True)
+    save("bucketing", out)
+
+
+def cross_language():
+    """Python and TypeScript on the same random flags, units and contexts."""
+    node = shutil.which("node")
+    if node is None:
+        print("node is not installed; skipped")
+        return
+    out = {"runs": []}
+    for seed in (101, 102, 103, 104, 105):
+        fresh = vectors.generate(4000, seed=seed)
+        t0 = time.perf_counter()
+        again = [rules.evaluate(c["flag"], c["unit"], c["context"]) for c in fresh["cases"]]
+        python_seconds = time.perf_counter() - t0
+        assert again == [c["expected"] for c in fresh["cases"]]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "cases.json"
+            path.write_text(json.dumps(fresh))
+            got = json.loads(subprocess.run([node, "test/crosscheck.ts", str(path)], cwd=ROOT / "sdk" / "typescript", capture_output=True, text=True, check=True).stdout)
+        mismatches = sum(c["expected"] != g for c, g in zip(fresh["cases"], got["results"]))
+        hash_mismatches = sum(h["hash32"] != g["hash32"] or h["bucket"] != g["bucket"] for h, g in zip(fresh["hashes"], got["hashes"]))
+        reasons = {}
+        for c in fresh["cases"]:
+            key = c["expected"]["reason"].split(":")[0] + (":not_in_rollout" if c["expected"]["reason"].endswith("not_in_rollout") else "")
+            reasons[key] = reasons.get(key, 0) + 1
+        out["runs"].append({"seed": seed, "cases": len(fresh["cases"]), "mismatches": mismatches, "hash_vectors": len(fresh["hashes"]), "hash_mismatches": hash_mismatches,
+                            "python_microseconds_per_evaluation": 1e6 * python_seconds / len(fresh["cases"]),
+                            "typescript_microseconds_per_evaluation": 1000 * got["milliseconds"] / got["evaluations"], "reasons": reasons})
+        print(out["runs"][-1], flush=True)
+    save("cross_language", out)
