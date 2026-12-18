@@ -98,3 +98,38 @@ def test_typescript_unit_tests_pass(node):
     out = run_node(node, "--test", "test/hash.test.ts", "test/rules.test.ts", "test/client.test.ts")
     assert out.returncode == 0, out.stdout[-2000:]
     assert "# fail 0" in out.stdout and "# pass 14" in out.stdout
+
+
+def test_committed_vectors_are_what_the_python_engine_produces():
+    """If the engine changes, the vector file the TypeScript tests use must be regenerated."""
+    committed = json.loads((TS / "test" / "vectors.json").read_text())
+    assert committed == json.loads(json.dumps(vectors.generate(200)))
+
+
+def test_typescript_and_python_agree_on_fresh_random_cases(node, tmp_path):
+    """Not the committed vectors: 20,000 new cases generated now, evaluated by Node, compared one by one."""
+    fresh = vectors.generate(4000, seed=int(time.time()))
+    (tmp_path / "cases.json").write_text(json.dumps(fresh))
+    out = run_node(node, "test/crosscheck.ts", str(tmp_path / "cases.json"))
+    assert out.returncode == 0, out.stderr[-2000:]
+    got = json.loads(out.stdout)
+    assert got["evaluations"] == 20_000
+    assert got["hashes"] == [{"hash32": h["hash32"], "bucket": h["bucket"]} for h in fresh["hashes"]]
+    wrong = [(c, g) for c, g in zip(fresh["cases"], got["results"]) if c["expected"] != g]
+    assert not wrong, wrong[:2]
+
+
+def test_typescript_client_against_the_live_python_service(node, live):
+    flag = ab_flag(default_rollout=40, rules=[{"conditions": [{"attribute": "country", "op": "eq", "value": "US"}], "rollout": 100}])
+    admin(live).post("/v1/flags", json=flag)
+    out = run_node(node, "test/e2e.ts", live.url, "sdk-key", "checkout")
+    assert out.returncode == 0, out.stderr[-2000:]
+    got = json.loads(out.stdout)
+    assert got["loaded"] is True and got["again"] is False and got["flushed"] is True and got["stats"]["notModified"] == 1
+    stored = rules.validate(flag)
+    expected = {f"ts-user-{i}": rules.evaluate(stored, f"ts-user-{i}", {"country": "US" if i % 2 else "DE"}) for i in range(2000)}
+    assert got["assignments"] == {u: e["variant"] for u, e in expected.items()}
+    exposed = sum(e["in_experiment"] for e in expected.values())
+    assert sum(live.store.exposure_counts("checkout").values()) == exposed > 1000                # the exposures the TypeScript client sent
+    data = live.store.experiment_data("checkout", "purchase")
+    assert sum(v > 0 for values in data.values() for v in values) == sum(expected[f"ts-user-{i}"]["in_experiment"] for i in range(0, 2000, 10))
