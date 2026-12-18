@@ -1,0 +1,86 @@
+{
+ "aa_false_positive_rate": {
+  "simulations": 10000,
+  "rate": 0.0511
+ },
+ "power": {
+  "simulations": 10000,
+  "per_variant": 14751,
+  "designed": 0.8,
+  "achieved": 0.7893
+ },
+ "interval_coverage": {
+  "simulations": 10000,
+  "nominal": 0.95,
+  "achieved": 0.9491
+ },
+ "peeking": [
+  {
+   "looks": 1,
+   "false_positive_rate": 0.047
+  },
+  {
+   "looks": 2,
+   "false_positive_rate": 0.08425
+  },
+  {
+   "looks": 5,
+   "false_positive_rate": 0.1445
+  },
+  {
+   "looks": 10,
+   "false_positive_rate": 0.1915
+  },
+  {
+   "looks": 20,
+   "false_positive_rate": 0.2595
+  }
+ ],
+ "srm": [
+  {
+   "true_treatment_share": 0.5,
+   "units": 10000,
+   "detected": 0.0005
+  },
+  {
+   "true_treatment_share": 0.5,
+   "units": 100000,
+   "detected": 0.001
+  },
+  {
+   "true_treatment_share": 0.505,
+   "units": 10000,
+   "detected": 0.016
+  },
+  {
+   "true_treatment_share": 0.505,
+   "units": 100000,
+   "detected": 0.4375
+  },
+  {
+   "true_treatment_share": 0.51,
+   "units": 10000,
+   "detected": 0.1015
+  },
+  {
+   "true_treatment_share": 0.51,
+   "units": 100000,
+   "detected": 0.999
+  },
+  {
+   "true_treatment_share": 0.52,
+   "units": 10000,
+   "detected": 0.7755
+  },
+  {
+   "true_treatment_share": 0.52,
+   "units": 100000,
+   "detected": 1.0
+  }
+ ],
+ "welch_aa_false_positive_rate": {
+  "simulations": 2000,
+  "rate": 0.0515,
+  "note": "revenue per user: 90% zeros, the rest exponential"
+ }
+}
