@@ -24,3 +24,26 @@ def fnv1a32(data: bytes) -> int:
         h ^= byte
         h = (h * 0x01000193) & _MASK
     return h
+
+
+def fmix32(h: int) -> int:
+    h ^= h >> 16
+    h = (h * 0x85EBCA6B) & _MASK
+    h ^= h >> 13
+    h = (h * 0xC2B2AE35) & _MASK
+    h ^= h >> 16
+    return h
+
+
+def hash32(text: str) -> int:
+    return fmix32(fnv1a32(text.encode("utf-8")))
+
+
+def bucket(salt: str, unit: str) -> int:
+    """A number in [0, 10000) that depends only on the salt and the unit."""
+    return hash32(f"{salt}:{unit}") % BUCKETS
+
+
+def bucket_unmixed(salt: str, unit: str) -> int:
+    """FNV-1a without the finaliser. Not used for flags; kept to measure why the finaliser is there."""
+    return fnv1a32(f"{salt}:{unit}".encode("utf-8")) % BUCKETS
