@@ -28,3 +28,48 @@ class Client:
         self.stats = {"refreshes": 0, "not_modified": 0, "refresh_errors": 0, "flush_errors": 0, "defaults_served": 0}
 
     # ruleset -------------------------------------------------------------------------------------------
+    def refresh(self) -> bool:
+        """Fetch the ruleset if it changed. Returns True when new rules were loaded. Never raises."""
+        try:
+            response = self._http.get("/v1/sdk/ruleset", headers={"If-None-Match": self._etag} if self._etag else {})
+            if response.status_code == 304:
+                self.stats["not_modified"] += 1
+                return False
+            response.raise_for_status()
+            body = response.json()
+        except (httpx.HTTPError, ValueError):
+            self.stats["refresh_errors"] += 1
+            return False
+        with self._lock:
+            self._flags, self._etag, self.version = body["flags"], response.headers.get("ETag"), body["version"]
+        self.stats["refreshes"] += 1
+        return True
+
+    def start(self):
+        """Poll for changes and flush buffers in a background thread until close()."""
+        self.refresh()
+
+        def loop():
+            while not self._stop.wait(self.poll_seconds):
+                self.refresh()
+                self.flush()
+        self._thread = threading.Thread(target=loop, daemon=True)
+        self._thread.start()
+        return self
+
+    # decisions -----------------------------------------------------------------------------------------
+    def evaluate(self, flag_key: str, unit: str, context: dict = None) -> dict:
+        """The full result, or None if the flag is unknown to this client."""
+        flag = self._flags.get(flag_key)
+        if flag is None:
+            return None
+        result = rules.evaluate(flag, unit, context)
+        if result["in_experiment"]:
+            key = (flag_key, unit)
+            with self._lock:
+                if key not in self._seen:                # one exposure per unit and flag is enough
+                    self._seen.add(key)
+                    self._exposures.append({"flag": flag_key, "unit": unit, "variant": result["variant"]})
+            if len(self._exposures) >= self.flush_at:
+                self.flush()
+        return result
