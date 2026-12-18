@@ -89,3 +89,44 @@ def welch(values_a, values_b, alpha: float = 0.05) -> dict:
     p = 2 * (1 - normal_cdf(abs(z)))
     return {"mean_a": ma, "mean_b": mb, "difference": mb - ma, "ci_low": mb - ma - half, "ci_high": mb - ma + half,
             "relative_lift": (mb - ma) / ma if ma != 0 else None, "z": z, "p_value": p, "significant": p < alpha}
+
+
+def sample_ratio_mismatch(counts: dict, weights: dict, threshold: float = 0.001) -> dict:
+    """Did the variants receive the traffic shares they were configured for? A chi-square goodness-of-fit
+    test. A mismatch means assignment or logging is broken and no other result should be trusted. The
+    threshold is strict (0.001) because this check runs on every look at every experiment."""
+    names = [n for n in weights if weights[n] > 0]
+    total, weight = sum(counts.get(n, 0) for n in names), sum(weights[n] for n in names)
+    if total == 0 or len(names) < 2:
+        return {"chi2": 0.0, "p_value": 1.0, "mismatch": False, "expected": {n: 0.0 for n in names}}
+    expected = {n: total * weights[n] / weight for n in names}
+    chi2 = sum((counts.get(n, 0) - expected[n]) ** 2 / expected[n] for n in names)
+    p = chi2_sf(chi2, len(names) - 1)
+    return {"chi2": chi2, "p_value": p, "mismatch": p < threshold, "expected": expected}
+
+
+def sample_size(base_rate: float, relative_lift: float, alpha: float = 0.05, power: float = 0.8) -> int:
+    """Units per variant needed to detect a relative lift in a conversion rate with a two-sided test."""
+    p1, p2 = base_rate, base_rate * (1 + relative_lift)
+    if not (0 < p1 < 1 and 0 < p2 < 1 and p1 != p2):
+        raise ValueError("rates must be strictly between 0 and 1 and different")
+    za, zb = normal_ppf(1 - alpha / 2), normal_ppf(power)
+    pooled = (p1 + p2) / 2
+    n = (za * math.sqrt(2 * pooled * (1 - pooled)) + zb * math.sqrt(p1 * (1 - p1) + p2 * (1 - p2))) ** 2 / (p2 - p1) ** 2
+    return math.ceil(n)
+
+
+def analyse(data: dict, weights: dict, control: str, binary: bool = True, alpha: float = 0.05) -> dict:
+    """data: {variant: [one value per exposed unit]}. Compares every other variant with the control."""
+    counts = {name: len(values) for name, values in data.items()}
+    out = {"control": control, "units": counts, "srm": sample_ratio_mismatch(counts, weights), "comparisons": {},
+           "means": {name: (sum(values) / len(values) if values else None) for name, values in data.items()}}
+    base = data.get(control, [])
+    for name, values in data.items():
+        if name == control or len(values) < 2 or len(base) < 2:
+            continue
+        if binary:
+            out["comparisons"][name] = two_proportions(sum(1 for v in base if v > 0), len(base), sum(1 for v in values if v > 0), len(values), alpha)
+        else:
+            out["comparisons"][name] = welch(base, values, alpha)
+    return out
